@@ -963,6 +963,7 @@ function renderAll() {
   if (view === 'files') renderFilesPage();
   if (view === 'trash') renderTrashPage();
   if (view === 'templates') renderTemplatesPage();
+  if (view === 'settings') renderSettings();
   renderList();
   renderTabs();
   renderCrumbs();
@@ -1054,7 +1055,7 @@ function go(hash) {
 async function doRoute() {
   const hash = location.hash;
   const [, id, mode] = hash.match(/^#n\/([a-z0-9]+)(?:\/(stage))?$/) || [];
-  view = id ? 'note' : ({ '#notebooks': 'notebooks', '#list': 'list', '#tasks': 'tasks', '#files': 'files', '#trash': 'trash', '#templates': 'templates', '#about': 'about' })[hash] || 'home';
+  view = id ? 'note' : ({ '#notebooks': 'notebooks', '#list': 'list', '#tasks': 'tasks', '#files': 'files', '#trash': 'trash', '#templates': 'templates', '#about': 'about', '#settings': 'settings' })[hash] || 'home';
   document.body.dataset.view = view;
   if (id !== currentId) {
     await leaveCurrent();
@@ -1948,6 +1949,7 @@ async function runExport(job, { full = false } = {}) {
       tr('書き出し中… {pct}%  終わるまでこのタブを閉じないでください。', { pct: Math.round(p * 100) })));
     if (!name) return;
     if (full) store(BACKUP_KEY, Date.now());
+    if (view === 'settings') renderSettings();
     hideNotice('export');
     hideNotice('backup');
     showToast(tr('「{name}」に書き出しました', { name }));
@@ -2041,24 +2043,12 @@ const THEMES = [
 ];
 
 function applyTheme(theme) {
-  if (theme) document.documentElement.dataset.theme = theme;
-  const label = THEMES.find(([v]) => v === currentTheme())?.[1] || '';
-  $('themeBtn').textContent = tr('テーマ: {label}', { label });
+  if (theme === 'auto') delete document.documentElement.dataset.theme;
+  else if (theme) document.documentElement.dataset.theme = theme;
   const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   document.querySelector('meta[name="theme-color"]').content = bg;
 }
 
-$('themeBtn').onclick = e => {
-  const r = e.currentTarget.getBoundingClientRect();
-  showMenuAt(r.left, r.bottom + 6, p => p.append(...THEMES.map(([value, label, swatch]) => {
-    const item = menuItem(label, () => { store(THEME_KEY, value); applyTheme(value); });
-    const dot = Object.assign(document.createElement('span'), { className: 'theme-swatch' });
-    dot.style.background = `linear-gradient(135deg, ${swatch[0]} 50%, ${swatch[1]} 50%)`;
-    item.prepend(dot);
-    if (value === currentTheme()) item.classList.add('current');
-    return item;
-  })));
-};
 // ---------- font ----------
 // The whole app follows it (notes, lists, menus, print). Each choice is shown in its own font.
 
@@ -2108,30 +2098,73 @@ const fontLabel = ([value, label]) => (value === 'browser' ? browserFontLabel() 
 function applyFont(font) {
   if (font === 'system') delete document.documentElement.dataset.font;
   else if (font) document.documentElement.dataset.font = font;
-  const cur = document.documentElement.dataset.font || 'system';
-  $('fontBtn').textContent = tr('フォント: {label}', { label: fontLabel(FONTS.find(([v]) => v === cur) || FONTS[0]) });
 }
 
-$('fontBtn').onclick = e => {
-  const r = e.currentTarget.getBoundingClientRect();
-  const cur = document.documentElement.dataset.font || 'system';
-  showMenuAt(r.left, r.bottom + 6, p => p.append(...FONTS.map(font => {
-    const [value, , stack] = font;
-    const item = menuItem(fontLabel(font), () => { store(TYPEFACE_KEY, value); applyFont(value); });
-    item.style.fontFamily = stack;
-    if (value === cur) item.classList.add('current');
-    return item;
-  })));
-};
-applyFont();
+// ---------- settings page ----------
+// Everything that is set per device, in one place, each with a way back to how it started.
+// The old places (sort controls above the list, right-click menus) still work too.
 
-// Language: the button names the other language; switching reloads into it.
-$('langBtn').textContent = LANG === 'ja' ? 'English' : '日本語';
-$('langBtn').onclick = async () => {
+const SORT_DEFAULT = { key: 'updated', dir: 'desc' };
+const STAGE_DEFAULT = 22;
+const option = (value, text, extra = {}) => Object.assign(document.createElement('option'), { value, textContent: text, ...extra });
+
+function renderSettings() {
+  $('setLang').value = LANG;
+  const savedTheme = load(THEME_KEY, null);
+  $('setTheme').replaceChildren(option('auto', tr('端末に合わせる(ライト / ダーク)')),
+    ...THEMES.map(([value, label]) => option(value, label)));
+  $('setTheme').value = THEMES.some(([v]) => v === savedTheme) ? savedTheme : 'auto';
+  $('setFont').replaceChildren(...FONTS.map(font => {
+    const o = option(font[0], fontLabel(font));
+    o.style.fontFamily = font[2];
+    return o;
+  }));
+  $('setFont').value = document.documentElement.dataset.font || 'system';
+
+  $('setNbOrder').value = nbOrderMode;
+  const placed = notebooks.filter(nb => nb.order !== undefined).length;
+  $('nbOrderNote').textContent = placed ? tr('ドラッグで決めた並びがあります') : tr('まだありません');
+  $('resetNbOrder').disabled = !placed;
+
+  const keyLabel = { updated: tr('更新日順'), created: tr('作成日順'), number: tr('番号順') }[sort.key];
+  $('sortNote').textContent = `${keyLabel} · ${tr(sort.dir === 'asc' ? '昇順' : '降順')}`;
+  $('resetSort').disabled = sort.key === SORT_DEFAULT.key && sort.dir === SORT_DEFAULT.dir;
+
+  const size = Number(load(FONT_KEY, STAGE_DEFAULT)) || STAGE_DEFAULT;
+  $('stageSizeNote').textContent = `${size}px`;
+  $('resetStage').disabled = size === STAGE_DEFAULT;
+
+  const last = Number(load(BACKUP_KEY, 0));
+  $('lastBackupNote').textContent = last ? new Date(last).toLocaleString(LOCALE, { dateStyle: 'medium', timeStyle: 'short' }) : tr('まだ書き出していません');
+}
+
+$('setLang').onchange = async e => {
   if (saveTimer) await saveNow();
-  setLang(LANG === 'ja' ? 'en' : 'ja');
+  setLang(e.target.value);
   location.reload();
 };
+$('setTheme').onchange = e => {
+  const v = e.target.value;
+  if (v === 'auto') store(THEME_KEY, null); else store(THEME_KEY, v);
+  applyTheme(v);
+};
+$('setFont').onchange = e => { store(TYPEFACE_KEY, e.target.value); applyFont(e.target.value); };
+$('setNbOrder').onchange = e => setNbOrderMode(e.target.value);
+$('resetNbOrder').onclick = async () => {
+  const before = { mode: nbOrderMode, orders: notebooks.map(nb => [nb, nb.order]) };
+  for (const nb of notebooks) if (nb.order !== undefined) { delete nb.order; await putNotebook(nb); }
+  setNbOrderMode('name');
+  pushUndo(tr('ノートブックの手動の並びをリセットしました'), async () => {
+    for (const [nb, order] of before.orders) if (order !== undefined) { nb.order = order; await putNotebook(nb); }
+    setNbOrderMode(before.mode);
+  });
+};
+$('resetSort').onclick = () => { sort = { ...SORT_DEFAULT }; store(SORT_KEY, sort); renderAll(); };
+$('setStageDown').onclick = () => { stageFont(-2); renderSettings(); };
+$('setStageUp').onclick = () => { stageFont(2); renderSettings(); };
+$('resetStage').onclick = () => { store(FONT_KEY, STAGE_DEFAULT); stageFont(); renderSettings(); };
+$('setExport').onclick = () => $('exportBtn').click();
+$('setImport').onclick = () => $('importBtn').click();
 
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme());
 applyTheme();

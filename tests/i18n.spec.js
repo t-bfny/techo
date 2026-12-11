@@ -5,7 +5,7 @@ const JAPANESE = /[぀-ヿ一-鿿]/;
 // Japanese text left in techo's own UI. Note content (titles, bodies, notebook names) is the
 // user's and is skipped.
 const leftovers = page => page.evaluate(() => {
-  const own = el => el.closest('.tiptap, #stageBody, #titleInput, .card-t, .card-s, .card-d, #noteList .t, #noteList .s, #noteList .nb, .hit-t, .hit-s, .hit-m, .task-t, .task-note, .file-name, .file-note, #notebookList, #recentList, #shortcutList, .nb-row, #homeNotebooks, #homeShortcuts, .crumbs select, #crumbTitle, .tab, .trash-row .dim, #langBtn');
+  const own = el => el.closest('.tiptap, #stageBody, #titleInput, .card-t, .card-s, .card-d, #noteList .t, #noteList .s, #noteList .nb, .hit-t, .hit-s, .hit-m, .task-t, .task-note, .file-name, .file-note, #notebookList, #recentList, #shortcutList, .nb-row, #homeNotebooks, #homeShortcuts, .crumbs select, #crumbTitle, .tab, .trash-row .dim, #setLang');
   const out = new Set();
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
@@ -16,7 +16,7 @@ const leftovers = page => page.evaluate(() => {
   for (const el of document.querySelectorAll('[title], [placeholder]')) {
     for (const a of ['title', 'placeholder']) {
       const v = el.getAttribute(a);
-      if (v && el.id !== 'langBtn' && /[぀-ヿ一-鿿]/.test(v)) out.add(`${a}: ${v}`);
+      if (v && /[぀-ヿ一-鿿]/.test(v)) out.add(`${a}: ${v}`);
     }
   }
   return [...out];
@@ -28,11 +28,11 @@ test.describe('in English', () => {
   test('every screen and menu is in English', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('#newBtn')).toHaveText('New');
-    await expect(page.locator('#langBtn')).toHaveText('日本語');
+    await expect(page.locator('#settingsBtn')).toHaveText('Settings');
     expect(await importFiles(page, ['sample.enex'])).toBe('sample: added 2 notes');
     await page.goto('/');
     expect(await leftovers(page)).toEqual([]);
-    for (const view of ['list', 'notebooks', 'tasks', 'files', 'templates', 'trash']) {
+    for (const view of ['list', 'notebooks', 'tasks', 'files', 'templates', 'trash', 'settings', 'about']) {
       await page.goto(`/#${view}`);
       expect(await leftovers(page), view).toEqual([]);
     }
@@ -62,15 +62,15 @@ test.describe('in English', () => {
   });
 });
 
-test('the language button switches and remembers', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.locator('#langBtn')).toHaveText('English');
-  await page.click('#langBtn');
+test('the language setting switches and remembers', async ({ page }) => {
+  await page.goto('/#settings');
+  await expect(page.locator('#setLang')).toHaveValue('ja');
+  await page.selectOption('#setLang', 'en');
   await expect(page.locator('#newBtn')).toHaveText('New');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await page.reload();
-  await expect(page.locator('#themeBtn')).toHaveText(/^Theme: /);
-  await page.click('#langBtn');
+  await expect(page.locator('#settingsView h2').first()).toHaveText('Display');
+  await page.selectOption('#setLang', 'ja');
   await expect(page.locator('#newBtn')).toHaveText('新規作成');
   expect(JAPANESE.test(await page.locator('#sortSelect option').first().textContent())).toBe(true);
 });
