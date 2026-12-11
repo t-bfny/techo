@@ -584,6 +584,17 @@ function sideItem(label, count, active, dataset) {
 }
 
 const byName = (a, b) => a.localeCompare(b, 'ja');
+
+// Notebooks: by name, or in the user's own order (dragged in the sidebar). The order itself is
+// data (notebook.order, so backups carry it); which of the two is shown is set per device.
+// Notebooks that have no place yet (new ones) come last, oldest first.
+const NB_ORDER_KEY = 'techo.notebookOrder';
+let nbOrderMode = load(NB_ORDER_KEY, 'name') === 'custom' ? 'custom' : 'name';
+function sortedNotebooks() {
+  const list = [...notebooks];
+  if (nbOrderMode !== 'custom') return list.sort((a, b) => byName(a.name, b.name));
+  return list.sort((a, b) => ((a.order ?? Infinity) - (b.order ?? Infinity)) || (a.createdAt - b.createdAt));
+}
 const recentNotes = n => [...notes].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, n);
 
 function notebookCounts() {
@@ -621,8 +632,11 @@ function renderSidebar() {
 
   $('shortcutList').replaceChildren(...shortcutItems(counts, isActive));
   $('recentList').replaceChildren(...recentNotes(5).map(n => sideItem(displayTitle(n), null, n.id === currentId, { note: n.id })));
-  $('notebookList').replaceChildren(...[...notebooks].sort((a, b) => byName(a.name, b.name)).map(nb =>
-    sideItem(nb.name, counts[nb.id] || 0, isActive('notebook', nb.id), { notebook: nb.id })));
+  $('notebookList').replaceChildren(...sortedNotebooks().map(nb => {
+    const item = sideItem(nb.name, counts[nb.id] || 0, isActive('notebook', nb.id), { notebook: nb.id });
+    item.draggable = true;
+    return item;
+  }));
 }
 
 function snippetOf(n) {
@@ -688,7 +702,7 @@ function renderHome() {
   const due = allTasks(notes).filter(t => !t.checked && t.due && t.due <= today).sort((a, b) => a.due.localeCompare(b.due));
   $('homeTasksWrap').hidden = !due.length;
   $('homeTasks').replaceChildren(...due.slice(0, 8).map(taskRow));
-  $('homeNotebooks').replaceChildren(...[...notebooks].sort((a, b) => byName(a.name, b.name)).map(nb =>
+  $('homeNotebooks').replaceChildren(...sortedNotebooks().map(nb =>
     sideItem(nb.name, counts[nb.id] || 0, false, { notebook: nb.id })));
 }
 
@@ -701,7 +715,8 @@ function renderNotebooksPage() {
   $('notebookCount').textContent = tr('{n}冊', { n: notebooks.length });
 
   const rows = [];
-  for (const nb of [...notebooks].sort((a, b) => byName(a.name, b.name))) {
+  $('nbOrderSelect').value = nbOrderMode;
+  for (const nb of sortedNotebooks()) {
     const inside = (byNb[nb.id] || []).sort((a, b) => b.updatedAt - a.updatedAt);
     const open = expanded.has(nb.id);
     const row = document.createElement('div');
@@ -843,7 +858,7 @@ function renderBulkBar() {
   $('bulkCount').textContent = tr('{n}件を選択中', { n: selected.size });
   $('bulkMove').replaceChildren(
     Object.assign(document.createElement('option'), { value: '', textContent: tr('ノートブックへ移動') }),
-    ...[...notebooks].sort((a, b) => byName(a.name, b.name)).map(nb => Object.assign(document.createElement('option'), { value: nb.id, textContent: nb.name })),
+    ...sortedNotebooks().map(nb => Object.assign(document.createElement('option'), { value: nb.id, textContent: nb.name })),
   );
   const allPinned = [...selected].every(id => notes.find(n => n.id === id)?.pinned);
   $('bulkPin').textContent = tr(allPinned ? 'ショートカットから外す' : 'ショートカットに追加');
@@ -931,7 +946,7 @@ function renderCrumbs() {
   $('templateMark').hidden = !note.template;
   $('pinBtn').hidden = !!note.template;
   const sel = $('nbSelect');
-  sel.replaceChildren(...[...notebooks].sort((a, b) => a.name.localeCompare(b.name, 'ja')).map(nb =>
+  sel.replaceChildren(...sortedNotebooks().map(nb =>
     Object.assign(document.createElement('option'), { value: nb.id, textContent: nb.name })));
   sel.value = note.notebookId;
   $('crumbTitle').textContent = displayTitle(note);
@@ -1266,6 +1281,82 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && saveTimer) saveNow();
 });
 
+// ---------- notebook order ----------
+
+function setNbOrderMode(mode) {
+  nbOrderMode = mode === 'custom' ? 'custom' : 'name';
+  store(NB_ORDER_KEY, nbOrderMode);
+  renderAll();
+}
+
+function notebookOrderMenu(x, y) {
+  showMenuAt(x, y, p => p.append(
+    menuLabel(tr('ノートブックの並び')),
+    ...[['name', tr('名前順')], ['custom', tr('手動(ドラッグで並べ替え)')]].map(([mode, label]) => {
+      const item = menuItem(label, () => setNbOrderMode(mode));
+      if (mode === nbOrderMode) item.classList.add('current');
+      return item;
+    }),
+  ));
+}
+
+// ids: every notebook, in the new order. Saved as each one's place; switches to the manual
+// order if names were shown. One undo puts the old places (and the old mode) back.
+async function reorderNotebooks(ids) {
+  const before = { mode: nbOrderMode, orders: notebooks.map(nb => [nb, nb.order]) };
+  for (const [i, id] of ids.entries()) {
+    const nb = notebooks.find(x => x.id === id);
+    if (nb && nb.order !== i) { nb.order = i; await putNotebook(nb); }
+  }
+  const switched = nbOrderMode !== 'custom';
+  setNbOrderMode('custom');
+  pushUndo(tr(switched ? '手動の並びに切り替えました' : 'ノートブックを並べ替えました'), async () => {
+    for (const [nb, order] of before.orders) {
+      if (nb.order === order) continue;
+      if (order === undefined) delete nb.order; else nb.order = order;
+      await putNotebook(nb);
+    }
+    setNbOrderMode(before.mode);
+  });
+}
+
+// Drag a notebook in the sidebar; a line shows where it will go.
+let draggedNb = null;
+const clearDropMarks = () => $('notebookList').querySelectorAll('.drop-before, .drop-after, .dragging')
+  .forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'));
+$('notebookList').addEventListener('dragstart', e => {
+  const el = e.target.closest('[data-notebook]');
+  if (!el) return;
+  draggedNb = el.dataset.notebook;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', el.textContent);
+  el.classList.add('dragging');
+});
+$('notebookList').addEventListener('dragover', e => {
+  if (!draggedNb) return;
+  e.preventDefault();
+  const el = e.target.closest('[data-notebook]');
+  $('notebookList').querySelectorAll('.drop-before, .drop-after').forEach(m => m.classList.remove('drop-before', 'drop-after'));
+  if (!el || el.dataset.notebook === draggedNb) return;
+  const r = el.getBoundingClientRect();
+  el.classList.add(e.clientY > r.top + r.height / 2 ? 'drop-after' : 'drop-before');
+});
+$('notebookList').addEventListener('drop', e => {
+  if (!draggedNb) return;
+  e.preventDefault();
+  const el = e.target.closest('[data-notebook]');
+  const after = el?.classList.contains('drop-after');
+  const ids = sortedNotebooks().map(nb => nb.id).filter(id => id !== draggedNb);
+  if (el && el.dataset.notebook !== draggedNb) {
+    ids.splice(ids.indexOf(el.dataset.notebook) + (after ? 1 : 0), 0, draggedNb);
+    reorderNotebooks(ids);
+  }
+  draggedNb = null;
+  clearDropMarks();
+});
+$('notebookList').addEventListener('dragend', () => { draggedNb = null; clearDropMarks(); });
+$('nbOrderSelect').onchange = e => setNbOrderMode(e.target.value);
+
 // ---------- find & replace (the open note only) ----------
 
 const findOpts = { caseSensitive: false, regex: false };
@@ -1443,7 +1534,6 @@ function exportNotes(list, format) {
 
 const menuLabel = text => Object.assign(document.createElement('div'), { className: 'menu-label', textContent: text });
 const danger = item => { item.classList.add('danger'); return item; };
-const sortedNotebooks = () => [...notebooks].sort((a, b) => byName(a.name, b.name));
 
 function noteMenu(x, y, ids, extra = []) {
   const list = notes.filter(n => ids.includes(n.id));
@@ -1557,6 +1647,8 @@ document.addEventListener('contextmenu', e => {
         if (n && confirm(tr('「{title}」を完全に削除します。元に戻せません。', { title: displayTitle(n) }))) { await purge([n]); renderAll(); }
       })),
     ));
+  } else if (hit('#nbHead')) {
+    notebookOrderMenu(x, y);
   } else if ((el = hit('[data-notebook]'))) {
     const nb = notebooks.find(x2 => x2.id === el.dataset.notebook);
     if (nb) notebookMenu(x, y, nb);

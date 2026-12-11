@@ -9,7 +9,7 @@ A notebook that runs in your browser. No account, works offline, and your notes 
 ## Features
 
 - Paste or drop images, embed YouTube videos (just paste the link), tables, checklists, text color and highlight, table of contents, indentation
-- Notebooks, shortcuts, pin to top, tabs, separate windows, per-notebook numbering
+- Notebooks (by name or dragged into your own order), shortcuts, pin to top, tabs, separate windows, per-notebook numbering
 - Tasks: give a checklist item a due date and every task across your notes is grouped into overdue / today / tomorrow / upcoming
 - Search all notes (Ctrl+K)
 - Find and replace in the open note (Ctrl+F / Ctrl+H): replace all, match case, regular expressions (with $1)

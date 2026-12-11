@@ -26,7 +26,7 @@
         <button class="side-item" data-go="tasks"><span>タスク</span><span class="n" id="countTasks"></span></button>
         <button class="side-item" data-go="files"><span>ファイル</span><span class="n" id="countFiles"></span></button>
         <button class="side-item" data-go="templates"><span>テンプレート</span><span class="n" id="countTemplates"></span></button>
-        <div class="side-head">
+        <div class="side-head" id="nbHead" title="右クリックで並び順を選べます">
           <button class="link-plain" data-go="notebooks">ノートブック</button>
           <button id="addNotebookBtn" class="mini" title="ノートブックを追加">+</button>
         </div>
@@ -122,6 +122,10 @@
         <strong>ノートブック</strong>
         <span id="notebookCount" class="dim"></span>
         <span class="grow"></span>
+        <select id="nbOrderSelect" title="ノートブックの並び">
+          <option value="name">名前順</option>
+          <option value="custom">手動(ドラッグで並べ替え)</option>
+        </select>
         <button id="newNotebookBtn">新規ノートブック</button>
       </header>
       <div class="page-body">
